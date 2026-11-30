@@ -946,10 +946,19 @@ impl RouteList {
                     let own_checked = match row.kind {
                         RowKind::Folder => ctrl.router.folder(row.id).map(|f| f.enabled.unwrap_or(false)).unwrap_or(false),
                         RowKind::Group => ctrl.router.group(row.id).map(|g| g.enabled.unwrap_or(false)).unwrap_or(false),
-                        _ => values.is_enabled,
+                        _ => ctrl.router.item(row.id).map(|i| i.enabled.unwrap_or(false)).unwrap_or(values.is_enabled),
+                    };
+                    // checked but switched off by a disabled folder/group above it:
+                    // keep the stored check, paint it grey instead of the accent
+                    let check_state = if !own_checked {
+                        CheckState::Unchecked
+                    } else if values.is_enabled {
+                        CheckState::Checked
+                    } else {
+                        CheckState::CheckedInactive
                     };
                     let check_rect = Rect::from_center_size(Pos2::new(x + CHECK_W / 2.0, rect.center().y), Vec2::splat(CHECK_W));
-                    paint_check(ui, check_rect, theme, own_checked, is_hovered && pointer.map(|p| check_rect.contains(p)).unwrap_or(false));
+                    paint_check(ui, check_rect, theme, check_state, is_hovered && pointer.map(|p| check_rect.contains(p)).unwrap_or(false));
                     if primary_clicked && pointer.map(|p| check_rect.contains(p)).unwrap_or(false) {
                         toggle_check = Some(row.id);
                     }
@@ -1520,17 +1529,24 @@ fn column_texts(v: &RowValues) -> [String; 9] {
     ]
 }
 
-fn paint_check(ui: &Ui, rect: Rect, theme: &Theme, checked: bool, hovered: bool) {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CheckState {
+    Unchecked,
+    Checked,
+    /// checked, but a disabled ancestor folder/group takes it out of the route
+    CheckedInactive,
+}
+
+fn paint_check(ui: &Ui, rect: Rect, theme: &Theme, state: CheckState, hovered: bool) {
     let painter = ui.painter();
+    let checked = state != CheckState::Unchecked;
     let border = if hovered { theme.accent } else { theme.border_focus };
-    let fill = if checked {
-        if hovered {
-            theme.accent_hover
-        } else {
-            theme.accent
-        }
-    } else {
-        theme.bg_input
+    let fill = match (state, hovered) {
+        (CheckState::Unchecked, _) => theme.bg_input,
+        (CheckState::Checked, false) => theme.accent,
+        (CheckState::Checked, true) => theme.accent_hover,
+        (CheckState::CheckedInactive, false) => Color32::from_gray(0x80),
+        (CheckState::CheckedInactive, true) => Color32::from_gray(0x95),
     };
     painter.rect(rect, CornerRadius::same(2), fill, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     if checked {
