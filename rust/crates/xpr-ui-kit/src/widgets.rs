@@ -1813,9 +1813,23 @@ pub fn paint_table_header_cell(painter: &egui::Painter, theme: &Theme, rect: Rec
 /// text on a faint tint of that colour, the same language as [`pill`] and
 /// [`chip_outlined`]. `height` lines it up with the buttons beside it.
 pub fn status_chip(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, height: f32, clickable: bool) -> Response {
+    status_chip_impl(ui, theme, text, color, None, height, clickable)
+}
+
+/// A [`status_chip`] with an image (e.g. a Pokémon icon) in place of the
+/// coloured dot. Falls back to the dot when `icon` is `None`.
+pub fn status_chip_icon(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, icon: Option<&egui::TextureHandle>, height: f32, clickable: bool) -> Response {
+    status_chip_impl(ui, theme, text, color, icon, height, clickable)
+}
+
+fn status_chip_impl(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, icon: Option<&egui::TextureHandle>, height: f32, clickable: bool) -> Response {
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), theme.body(), Color32::PLACEHOLDER));
     let (dot_d, gap, pad) = (7.0, 6.0, 9.0);
-    let desired = Vec2::new(galley.size().x + dot_d + gap + 2.0 * pad, height.max(galley.size().y + 4.0));
+    let height = height.max(galley.size().y + 4.0);
+    // the icon fills the chip's height (less the border), the dot is a fixed 7px
+    let icon_d = height - 2.0;
+    let (lead_w, lead_pad) = if icon.is_some() { (icon_d, 3.0) } else { (dot_d, pad) };
+    let desired = Vec2::new(galley.size().x + lead_w + gap + lead_pad + pad, height);
     let (rect, resp) = ui.allocate_exact_size(desired, if clickable { Sense::click() } else { Sense::hover() });
     if ui.is_rect_visible(rect) {
         let hovered = clickable && resp.hovered();
@@ -1823,8 +1837,19 @@ pub fn status_chip(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, heigh
         let border = crate::theme::tint(color, theme.bg, if hovered { 0.55 } else { 0.32 });
         let painter = ui.painter();
         painter.rect(rect, CornerRadius::same(3), fill, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-        painter.circle_filled(Pos2::new(rect.min.x + pad + dot_d / 2.0, rect.center().y), dot_d / 2.0, color);
-        painter.galley(Pos2::new(rect.min.x + pad + dot_d + gap, rect.center().y - galley.size().y / 2.0), galley, theme.text_strong());
+        let lead_center = Pos2::new(rect.min.x + lead_pad + lead_w / 2.0, rect.center().y);
+        match icon {
+            Some(tex) => {
+                let [w, h] = tex.size();
+                let scale = (icon_d / w as f32).min(icon_d / h as f32);
+                let img = egui::Rect::from_center_size(lead_center, Vec2::new(w as f32 * scale, h as f32 * scale));
+                painter.image(tex.id(), img, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
+            None => {
+                painter.circle_filled(lead_center, dot_d / 2.0, color);
+            }
+        }
+        painter.galley(Pos2::new(rect.min.x + lead_pad + lead_w + gap, rect.center().y - galley.size().y / 2.0), galley, theme.text_strong());
     }
     if clickable {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)

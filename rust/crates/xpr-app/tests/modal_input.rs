@@ -207,6 +207,39 @@ fn enter_assigns_the_top_match_in_the_assign_move_dialog() {
     assert!(matches!(&h.outcome, Some(DialogOutcome::AssignMove { mv, .. }) if mv.to_lowercase().contains("thunderb")), "Enter assigns the top filtered match");
 }
 
+/// Up/Down move the selection through the matches, not the search box's
+/// text cursor, and Enter assigns whichever move they landed on.
+#[test]
+fn arrow_keys_move_the_selection_in_the_assign_move_dialog() {
+    let mut h = Harness::new("yellow-pinsir-lv10brock.json");
+    let all = h.ctrl.gen().unwrap().move_db().get_filtered_names(None, false);
+    h.open_dialog();
+    h.press(Key::ArrowDown);
+    h.press(Key::ArrowDown);
+    h.press(Key::ArrowUp);
+    h.press(Key::Enter);
+    assert!(matches!(&h.outcome, Some(DialogOutcome::AssignMove { mv, .. }) if *mv == all[1]), "two downs and an up land on the second move, got {:?}", h.outcome);
+
+    // Up from the top match stays there, and the keys leave the text
+    // cursor alone: a letter typed after them still goes on the end
+    let matches: Vec<&String> = all.iter().filter(|m| m.to_lowercase().contains("thunder")).collect();
+    assert!(matches.len() >= 2, "several moves match \"thunder\"");
+    h.open_dialog();
+    h.frame(vec![Event::Text("thunder".into())]);
+    h.press(Key::ArrowUp);
+    h.press(Key::ArrowDown);
+    h.press(Key::Enter);
+    assert!(matches!(&h.outcome, Some(DialogOutcome::AssignMove { mv, .. }) if mv == matches[1]), "Up clamps at the top, then Down picks the second match, got {:?}", h.outcome);
+
+    h.open_dialog();
+    h.frame(vec![Event::Text("thunder".into())]);
+    h.press(Key::ArrowUp);
+    h.frame(vec![Event::Text("b".into())]);
+    h.frame(vec![]);
+    h.press(Key::Enter);
+    assert!(matches!(&h.outcome, Some(DialogOutcome::AssignMove { mv, .. }) if mv.to_lowercase().contains("thunderb")), "the letter typed after Up went on the end, got {:?}", h.outcome);
+}
+
 #[test]
 fn a_drag_on_a_dialog_does_not_move_route_list_rows() {
     let mut h = Harness::new("yellow-pinsir-lv10brock.json");

@@ -8,7 +8,7 @@ use egui::{Color32, CornerRadius, Stroke, Ui, Vec2};
 
 use xpr_core::consts;
 use xpr_data::model::{Nature, PokemonSpecies, StatBlock};
-use xpr_data::GenData;
+use xpr_data::{stats, GenData};
 use xpr_ui_kit::theme::Theme;
 use xpr_ui_kit::widgets::{self, AmountEntry, StyledButton};
 
@@ -178,6 +178,13 @@ pub struct CustomDvsFrame {
     hidden_power: Option<String>,
     dv_max: i64,
     dv_text: &'static str,
+    /// Hidden Power picker: type, power, and the spreads that give them
+    hp_pick_type: OptionMenu,
+    hp_pick_power: OptionMenu,
+    hp_pick_spreads: Vec<StatBlock>,
+    /// draw the picker (the Set DVs dialog only; the new-route page keeps
+    /// its compact layout)
+    pub show_hp_picker: bool,
 }
 
 impl Default for CustomDvsFrame {
@@ -201,6 +208,10 @@ impl CustomDvsFrame {
             hidden_power: None,
             dv_max: 15,
             dv_text: "DV",
+            hp_pick_type: OptionMenu::default(),
+            hp_pick_power: OptionMenu::default(),
+            hp_pick_spreads: Vec::new(),
+            show_hp_picker: false,
         }
     }
 
@@ -252,6 +263,59 @@ impl CustomDvsFrame {
             self.recalc_hp_dv();
         }
         self.recalc_hidden_power();
+        self.reset_hp_picker();
+    }
+
+    /// Point the Hidden Power picker at the current DVs' type, at its
+    /// highest power.
+    fn reset_hp_picker(&mut self) {
+        self.hp_pick_spreads.clear();
+        let Some(g) = self.gen.clone() else { return };
+        if g.get_generation() < 2 {
+            self.hp_pick_type = OptionMenu::default();
+            self.hp_pick_power = OptionMenu::default();
+            return;
+        }
+        let cur_type = self.current_block().map(|b| g.get_hidden_power(&b).0);
+        let types: Vec<String> = stats::hidden_power_types().iter().map(|t| t.to_string()).collect();
+        self.hp_pick_type = OptionMenu::new(types, cur_type.as_deref());
+        self.refresh_hp_powers();
+    }
+
+    /// Rebuild the power list for the picked type, defaulting to its highest.
+    fn refresh_hp_powers(&mut self) {
+        let Some(g) = self.gen.clone() else { return };
+        let powers: Vec<String> = stats::hidden_power_powers(g.gen, self.hp_pick_type.get()).iter().map(|p| p.to_string()).collect();
+        self.hp_pick_power = OptionMenu::new(Vec::new(), None);
+        self.hp_pick_power.new_values(powers, None);
+        self.refresh_hp_spreads();
+    }
+
+    fn refresh_hp_spreads(&mut self) {
+        let Some(g) = self.gen.clone() else { return };
+        let power = self.hp_pick_power.get().parse::<i64>().ok();
+        self.hp_pick_spreads = match power {
+            Some(p) => stats::hidden_power_spreads(g.gen, self.hp_pick_type.get(), Some(p)),
+            None => Vec::new(),
+        };
+    }
+
+    /// Fill the DV/IV entries from a picked spread.
+    fn apply_spread(&mut self, b: &StatBlock) {
+        self.hp = b.hp.to_string();
+        self.atk = b.attack.to_string();
+        self.def = b.defense.to_string();
+        self.spd = b.speed.to_string();
+        self.spa = b.special_attack.to_string();
+        if let Some(sd) = self.spc_def.as_mut() {
+            *sd = b.special_defense.to_string();
+        }
+        self.recalc_hidden_power();
+    }
+
+    /// The entries as a stat block, when they all parse.
+    fn current_block(&self) -> Option<StatBlock> {
+        self.get_dvs().map(|(b, _, _)| b)
     }
 
     fn recalc_hp_dv(&mut self) {
@@ -356,6 +420,65 @@ impl CustomDvsFrame {
         });
         if changed {
             self.recalc_hidden_power();
+        }
+        if self.show_hp_picker && !self.hp_pick_type.options.is_empty() {
+            self.hp_picker_ui(ui, theme, cur_gen);
+        }
+    }
+
+    /// "Pick from Hidden Power": choose a type and power, then use one of
+    /// the DV/IV spreads that give it.
+    fn hp_picker_ui(&mut self, ui: &mut Ui, theme: &Theme, cur_gen: u8) {
+        ui.add_space(8.0);
+        ui.separator();
+        widgets::label_bold(ui, theme, format!("Pick {}s from Hidden Power", self.dv_text));
+        ui.horizontal(|ui| {
+            widgets::label(ui, theme, "Type:");
+            if self.hp_pick_type.ui(ui, theme, ui.scope_id().with("hp_pick_type"), Some(100.0), true) {
+                self.refresh_hp_powers();
+            }
+            ui.add_space(10.0);
+            widgets::label(ui, theme, "Power:");
+            if self.hp_pick_power.ui(ui, theme, ui.scope_id().with("hp_pick_power"), Some(60.0), true) {
+                self.refresh_hp_spreads();
+            }
+        });
+        if cur_gen > 2 {
+            widgets::label_colored(ui, theme, "Only each IV mod 4 matters: lower IVs with the same remainder work too.", theme.disabled_text);
+        }
+        let current = self.current_block();
+        let same = |a: &StatBlock, b: &StatBlock| {
+            a.hp == b.hp && a.attack == b.attack && a.defense == b.defense && a.speed == b.speed && a.special_attack == b.special_attack && (cur_gen <= 2 || a.special_defense == b.special_defense)
+        };
+        let headers: &[&str] = if cur_gen > 2 { &["HP", "Atk", "Def", "Spe", "SpA", "SpD"] } else { &["HP", "Atk", "Def", "Spe", "Spc"] };
+        widgets::label(ui, theme, format!("{} spread{}:", self.hp_pick_spreads.len(), if self.hp_pick_spreads.len() == 1 { "" } else { "s" }));
+        let mut picked: Option<StatBlock> = None;
+        let area = egui::ScrollArea::vertical().max_height(170.0).auto_shrink([false, true]).id_salt(ui.scope_id().with("hp_pick_scroll"));
+        widgets::show_scroll(ui, area, |ui| {
+            egui::Grid::new(ui.scope_id().with("hp_pick_grid")).spacing(Vec2::new(12.0, 3.0)).min_col_width(26.0).show(ui, |ui| {
+                for h in headers {
+                    widgets::label_colored(ui, theme, *h, theme.disabled_text);
+                }
+                ui.end_row();
+                for (i, b) in self.hp_pick_spreads.iter().enumerate() {
+                    let mut vals = vec![b.hp, b.attack, b.defense, b.speed, b.special_attack];
+                    if cur_gen > 2 {
+                        vals.push(b.special_defense);
+                    }
+                    for v in vals {
+                        widgets::label(ui, theme, v.to_string());
+                    }
+                    if current.as_ref().is_some_and(|c| same(c, b)) {
+                        widgets::label_colored(ui, theme, "Current", theme.success);
+                    } else if ui.push_id(i, |ui| widgets::button(ui, theme, "Use")).inner.clicked() {
+                        picked = Some(b.clone());
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(b) = picked {
+            self.apply_spread(&b);
         }
     }
 }

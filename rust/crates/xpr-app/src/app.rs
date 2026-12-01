@@ -893,6 +893,15 @@ impl XprApp {
         self.ctrl.export_notes(&name);
     }
 
+    /// The status bar's species chip: the route's final species, plus
+    /// " -line" when the route evolves the mon along the way.
+    fn species_chip_text(&self) -> Option<String> {
+        let init = self.ctrl.get_init_state()?;
+        let first = init.solo_pkmn.name.clone();
+        let last = self.ctrl.get_final_state().map(|s| s.solo_pkmn.name.clone()).unwrap_or_else(|| first.clone());
+        Some(species_chip_label(&first, &last))
+    }
+
     fn open_customize_dvs_window(&mut self) {
         if self.ctrl.get_init_state().is_none() {
             return;
@@ -2277,6 +2286,14 @@ Saved as {}", report.summary_text(), path.display()), MsgButtons::Ok, MsgTag::In
             if let Some(v) = self.ctrl.get_version().map(|s| s.to_string()) {
                 widgets::status_chip(ui, &theme, &format!("{} Version", v), XprApp::version_color(&v), h, false);
             }
+            if let Some(text) = self.species_chip_text() {
+                let icon_species = self.ctrl.get_final_state().or_else(|| self.ctrl.get_init_state()).map(|s| s.solo_pkmn.name.clone()).unwrap_or_default();
+                let icon = self.assets.pkmn_icon(ui.ctx(), &icon_species);
+                let resp = widgets::status_chip_icon(ui, &theme, &text, theme.accent, icon.as_ref(), h, true).on_hover_text("Customize DVs");
+                if resp.clicked() {
+                    self.open_customize_dvs_window();
+                }
+            }
             let (rtext, rcolor) = if self.ctrl.has_errors() { ("Run Status: Invalid", theme.failure) } else { ("Run Status: Valid", theme.success) };
             if widgets::status_chip(ui, &theme, rtext, rcolor, h, true).clicked() {
                 self.cycle_invalid_events();
@@ -2528,6 +2545,15 @@ Saved as {}", report.summary_text(), path.display()), MsgButtons::Ok, MsgTag::In
 /// The size a window of `size` should shrink to so it fits a monitor of
 /// `monitor` (both in points), or `None` when it already fits. The
 /// allowance leaves room for the title bar and the taskbar / menu bar.
+/// "Nidoking -line" when the route evolves `first` into `last`, else just the species.
+fn species_chip_label(first: &str, last: &str) -> String {
+    if first == last {
+        format!("Species: {}", last)
+    } else {
+        format!("Species: {} -line", last)
+    }
+}
+
 fn fit_to_monitor(size: Vec2, monitor: Vec2) -> Option<Vec2> {
     let limit = monitor * 0.95;
     if size.x <= limit.x && size.y <= limit.y {
@@ -3295,4 +3321,19 @@ pub fn initial_viewport(cfg: &Config) -> egui::ViewportBuilder {
         vb = vb.with_maximized(true);
     }
     vb
+}
+
+#[cfg(test)]
+mod species_chip_tests {
+    use super::species_chip_label;
+
+    #[test]
+    fn single_species_has_no_line_suffix() {
+        assert_eq!(species_chip_label("Nidoking", "Nidoking"), "Species: Nidoking");
+    }
+
+    #[test]
+    fn evolved_route_names_final_species_line() {
+        assert_eq!(species_chip_label("Nidoran M", "Nidoking"), "Species: Nidoking -line");
+    }
 }

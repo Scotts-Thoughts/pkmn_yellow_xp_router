@@ -68,7 +68,9 @@ impl Assets {
     /// `pkmn_icon.get_icon(species)`: the HOME icon (scaled at draw time).
     pub fn pkmn_icon(&mut self, ctx: &egui::Context, species: &str) -> Option<TextureHandle> {
         self.ensure_lookup();
-        let dex = *self.dex_lookup.as_ref()?.get(species)? as u32;
+        let lookup = self.dex_lookup.as_ref()?;
+        // the game data spells some names with a space ("Nidoran M"), the lookup with "_"
+        let dex = *lookup.get(species).or_else(|| lookup.get(&species.replace(' ', "_")))? as u32;
         let bytes = embedded::PKMN_ICONS.iter().find(|(n, _)| *n == dex).map(|(_, b)| *b)?;
         self.load_art(ctx, &format!("pkmn:{}", dex), bytes)
     }

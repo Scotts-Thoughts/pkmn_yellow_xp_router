@@ -1,0 +1,136 @@
+diff --git a/rust/crates/xpr-app/src/app.rs b/rust/crates/xpr-app/src/app.rs
+index 4fbaaaf..8bcdd5b 100644
+--- a/rust/crates/xpr-app/src/app.rs
++++ b/rust/crates/xpr-app/src/app.rs
+@@ -893,6 +893,15 @@ impl XprApp {
+         self.ctrl.export_notes(&name);
+     }
+ 
++    /// The status bar's species chip: the route's final species, plus
++    /// " -line" when the route evolves the mon along the way.
++    fn species_chip_text(&self) -> Option<String> {
++        let init = self.ctrl.get_init_state()?;
++        let first = init.solo_pkmn.name.clone();
++        let last = self.ctrl.get_final_state().map(|s| s.solo_pkmn.name.clone()).unwrap_or_else(|| first.clone());
++        Some(species_chip_label(&first, &last))
++    }
++
+     fn open_customize_dvs_window(&mut self) {
+         if self.ctrl.get_init_state().is_none() {
+             return;
+@@ -2277,6 +2286,14 @@ Saved as {}", report.summary_text(), path.display()), MsgButtons::Ok, MsgTag::In
+             if let Some(v) = self.ctrl.get_version().map(|s| s.to_string()) {
+                 widgets::status_chip(ui, &theme, &format!("{} Version", v), XprApp::version_color(&v), h, false);
+             }
++            if let Some(text) = self.species_chip_text() {
++                let icon_species = self.ctrl.get_final_state().or_else(|| self.ctrl.get_init_state()).map(|s| s.solo_pkmn.name.clone()).unwrap_or_default();
++                let icon = self.assets.pkmn_icon(ui.ctx(), &icon_species);
++                let resp = widgets::status_chip_icon(ui, &theme, &text, theme.accent, icon.as_ref(), h, true).on_hover_text("Customize DVs");
++                if resp.clicked() {
++                    self.open_customize_dvs_window();
++                }
++            }
+             let (rtext, rcolor) = if self.ctrl.has_errors() { ("Run Status: Invalid", theme.failure) } else { ("Run Status: Valid", theme.success) };
+             if widgets::status_chip(ui, &theme, rtext, rcolor, h, true).clicked() {
+                 self.cycle_invalid_events();
+@@ -2528,6 +2545,15 @@ Saved as {}", report.summary_text(), path.display()), MsgButtons::Ok, MsgTag::In
+ /// The size a window of `size` should shrink to so it fits a monitor of
+ /// `monitor` (both in points), or `None` when it already fits. The
+ /// allowance leaves room for the title bar and the taskbar / menu bar.
++/// "Nidoking -line" when the route evolves `first` into `last`, else just the species.
++fn species_chip_label(first: &str, last: &str) -> String {
++    if first == last {
++        format!("Species: {}", last)
++    } else {
++        format!("Species: {} -line", last)
++    }
++}
++
+ fn fit_to_monitor(size: Vec2, monitor: Vec2) -> Option<Vec2> {
+     let limit = monitor * 0.95;
+     if size.x <= limit.x && size.y <= limit.y {
+@@ -3296,3 +3322,18 @@ pub fn initial_viewport(cfg: &Config) -> egui::ViewportBuilder {
+     }
+     vb
+ }
++
++#[cfg(test)]
++mod species_chip_tests {
++    use super::species_chip_label;
++
++    #[test]
++    fn single_species_has_no_line_suffix() {
++        assert_eq!(species_chip_label("Nidoking", "Nidoking"), "Species: Nidoking");
++    }
++
++    #[test]
++    fn evolved_route_names_final_species_line() {
++        assert_eq!(species_chip_label("Nidoran M", "Nidoking"), "Species: Nidoking -line");
++    }
++}
+diff --git a/rust/crates/xpr-app/src/assets.rs b/rust/crates/xpr-app/src/assets.rs
+index ee12efb..b22c6d8 100644
+--- a/rust/crates/xpr-app/src/assets.rs
++++ b/rust/crates/xpr-app/src/assets.rs
+@@ -68,7 +68,9 @@ impl Assets {
+     /// `pkmn_icon.get_icon(species)`: the HOME icon (scaled at draw time).
+     pub fn pkmn_icon(&mut self, ctx: &egui::Context, species: &str) -> Option<TextureHandle> {
+         self.ensure_lookup();
+-        let dex = *self.dex_lookup.as_ref()?.get(species)? as u32;
++        let lookup = self.dex_lookup.as_ref()?;
++        // the game data spells some names with a space ("Nidoran M"), the lookup with "_"
++        let dex = *lookup.get(species).or_else(|| lookup.get(&species.replace(' ', "_")))? as u32;
+         let bytes = embedded::PKMN_ICONS.iter().find(|(n, _)| *n == dex).map(|(_, b)| *b)?;
+         self.load_art(ctx, &format!("pkmn:{}", dex), bytes)
+     }
+diff --git a/rust/crates/xpr-ui-kit/src/widgets.rs b/rust/crates/xpr-ui-kit/src/widgets.rs
+index 7206d65..dd857bf 100644
+--- a/rust/crates/xpr-ui-kit/src/widgets.rs
++++ b/rust/crates/xpr-ui-kit/src/widgets.rs
+@@ -1813,9 +1813,23 @@ pub fn paint_table_header_cell(painter: &egui::Painter, theme: &Theme, rect: Rec
+ /// text on a faint tint of that colour, the same language as [`pill`] and
+ /// [`chip_outlined`]. `height` lines it up with the buttons beside it.
+ pub fn status_chip(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, height: f32, clickable: bool) -> Response {
++    status_chip_impl(ui, theme, text, color, None, height, clickable)
++}
++
++/// A [`status_chip`] with an image (e.g. a Pokémon icon) in place of the
++/// coloured dot. Falls back to the dot when `icon` is `None`.
++pub fn status_chip_icon(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, icon: Option<&egui::TextureHandle>, height: f32, clickable: bool) -> Response {
++    status_chip_impl(ui, theme, text, color, icon, height, clickable)
++}
++
++fn status_chip_impl(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, icon: Option<&egui::TextureHandle>, height: f32, clickable: bool) -> Response {
+     let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), theme.body(), Color32::PLACEHOLDER));
+     let (dot_d, gap, pad) = (7.0, 6.0, 9.0);
+-    let desired = Vec2::new(galley.size().x + dot_d + gap + 2.0 * pad, height.max(galley.size().y + 4.0));
++    let height = height.max(galley.size().y + 4.0);
++    // the icon fills the chip's height (less the border), the dot is a fixed 7px
++    let icon_d = height - 2.0;
++    let (lead_w, lead_pad) = if icon.is_some() { (icon_d, 3.0) } else { (dot_d, pad) };
++    let desired = Vec2::new(galley.size().x + lead_w + gap + lead_pad + pad, height);
+     let (rect, resp) = ui.allocate_exact_size(desired, if clickable { Sense::click() } else { Sense::hover() });
+     if ui.is_rect_visible(rect) {
+         let hovered = clickable && resp.hovered();
+@@ -1823,8 +1837,19 @@ pub fn status_chip(ui: &mut Ui, theme: &Theme, text: &str, color: Color32, heigh
+         let border = crate::theme::tint(color, theme.bg, if hovered { 0.55 } else { 0.32 });
+         let painter = ui.painter();
+         painter.rect(rect, CornerRadius::same(3), fill, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+-        painter.circle_filled(Pos2::new(rect.min.x + pad + dot_d / 2.0, rect.center().y), dot_d / 2.0, color);
+-        painter.galley(Pos2::new(rect.min.x + pad + dot_d + gap, rect.center().y - galley.size().y / 2.0), galley, theme.text_strong());
++        let lead_center = Pos2::new(rect.min.x + lead_pad + lead_w / 2.0, rect.center().y);
++        match icon {
++            Some(tex) => {
++                let [w, h] = tex.size();
++                let scale = (icon_d / w as f32).min(icon_d / h as f32);
++                let img = egui::Rect::from_center_size(lead_center, Vec2::new(w as f32 * scale, h as f32 * scale));
++                painter.image(tex.id(), img, egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
++            }
++            None => {
++                painter.circle_filled(lead_center, dot_d / 2.0, color);
++            }
++        }
++        painter.galley(Pos2::new(rect.min.x + lead_pad + lead_w + gap, rect.center().y - galley.size().y / 2.0), galley, theme.text_strong());
+     }
+     if clickable {
+         resp.on_hover_cursor(egui::CursorIcon::PointingHand)

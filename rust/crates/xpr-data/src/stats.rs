@@ -934,3 +934,112 @@ pub fn hidden_power_base_power_gen345(dvs: &StatBlock) -> i64 {
     result = floor_div(result, 63);
     result + 30
 }
+
+/// The 16 types Hidden Power can be, in the games' table order.
+pub fn hidden_power_types() -> &'static [&'static str] {
+    &HIDDEN_POWER_TABLE
+}
+
+/// Every DV/IV spread that gives Hidden Power `hp_type` (and `power`, when
+/// given), worked backwards from the formulas above. Gen 1 has none.
+///
+/// Gen 2 lists every Attack/Defense/Speed/Special DV combination (HP is
+/// derived from them). Gens 3-5 only read the lowest two bits of each IV, so
+/// each spread there is the highest IV with those bits (28-31): any IV with
+/// the same remainder mod 4 gives the same Hidden Power.
+///
+/// Sorted strongest first (highest DV/IV total), so the first entry is the
+/// natural suggestion.
+pub fn hidden_power_spreads(gen: Gen, hp_type: &str, power: Option<i64>) -> Vec<StatBlock> {
+    let mut out: Vec<StatBlock> = Vec::new();
+    match gen {
+        Gen::One => {}
+        Gen::Two => {
+            for atk in 0..16 {
+                for def in 0..16 {
+                    for spe in 0..16 {
+                        for spc in 0..16 {
+                            let hp = (atk % 2) * 8 + (def % 2) * 4 + (spe % 2) * 2 + (spc % 2);
+                            let block = StatBlock::new(gen, hp, atk, def, spc, spc, spe, false);
+                            if hidden_power_type_gen2(&block) == hp_type && power.map_or(true, |p| hidden_power_base_power_gen2(&block) == p) {
+                                out.push(block);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ => {
+            for pattern in 0..4096_i64 {
+                let iv = |i: i64| 28 + ((pattern >> (2 * i)) & 3);
+                let block = StatBlock::new(gen, iv(0), iv(1), iv(2), iv(3), iv(4), iv(5), false);
+                if hidden_power_type_gen345(&block) == hp_type && power.map_or(true, |p| hidden_power_base_power_gen345(&block) == p) {
+                    out.push(block);
+                }
+            }
+        }
+    }
+    let total = |b: &StatBlock| {
+        let spd = if gen == Gen::Two { 0 } else { b.special_defense };
+        b.hp + b.attack + b.defense + b.speed + b.special_attack + spd
+    };
+    // stable: ties keep enumeration order
+    out.sort_by_key(|b| std::cmp::Reverse(total(b)));
+    out
+}
+
+/// The Hidden Power base powers reachable with type `hp_type`, highest first.
+pub fn hidden_power_powers(gen: Gen, hp_type: &str) -> Vec<i64> {
+    let mut powers: Vec<i64> = hidden_power_spreads(gen, hp_type, None)
+        .iter()
+        .map(|b| if gen == Gen::Two { hidden_power_base_power_gen2(b) } else { hidden_power_base_power_gen345(b) })
+        .collect();
+    powers.sort_unstable_by(|a, b| b.cmp(a));
+    powers.dedup();
+    powers
+}
+
+#[cfg(test)]
+mod hidden_power_search_tests {
+    use super::*;
+
+    #[test]
+    fn every_spread_matches_its_type_and_power() {
+        for gen in [Gen::Two, Gen::Three, Gen::Five] {
+            for t in hidden_power_types() {
+                let powers = hidden_power_powers(gen, t);
+                assert!(!powers.is_empty(), "{gen:?} {t}");
+                let top = powers[0];
+                let spreads = hidden_power_spreads(gen, t, Some(top));
+                assert!(!spreads.is_empty());
+                for b in &spreads {
+                    let (ty, p) = if gen == Gen::Two {
+                        (hidden_power_type_gen2(b), hidden_power_base_power_gen2(b))
+                    } else {
+                        (hidden_power_type_gen345(b), hidden_power_base_power_gen345(b))
+                    };
+                    assert_eq!((ty, p), (*t, top));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn max_powers() {
+        // Gen 2: 70 for every type (Atk/Def/Spe/Spc >= 8, Spc % 4 == 3)
+        for t in hidden_power_types() {
+            assert_eq!(hidden_power_powers(Gen::Two, t)[0], 70, "{t}");
+            assert_eq!(hidden_power_powers(Gen::Four, t)[0], 70, "{t}");
+        }
+        // 15/15/15/15 is Dark 70 in Gen 2
+        let s = hidden_power_spreads(Gen::Two, consts::TYPE_DARK, Some(70));
+        assert_eq!((s[0].attack, s[0].defense, s[0].speed, s[0].special_attack, s[0].hp), (15, 15, 15, 15, 15));
+        assert_eq!(s.len(), 64);
+        // all-31 IVs are Dark 70 in Gens 3-5
+        let s = hidden_power_spreads(Gen::Three, consts::TYPE_DARK, Some(70));
+        assert_eq!((s[0].hp, s[0].attack, s[0].defense, s[0].speed, s[0].special_attack, s[0].special_defense), (31, 31, 31, 31, 31, 31));
+        // the well-known 31/30/30/31/30/31 (HP/Atk/Def/SpA/SpD/Spe) Ice 70
+        let ice = hidden_power_spreads(Gen::Four, consts::TYPE_ICE, Some(70));
+        assert!(ice.iter().any(|b| (b.hp, b.attack, b.defense, b.special_attack, b.special_defense, b.speed) == (31, 30, 30, 31, 31, 31)));
+    }
+}

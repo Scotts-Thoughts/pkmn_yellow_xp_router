@@ -685,6 +685,7 @@ pub struct CustomDvsDialog {
 impl CustomDvsDialog {
     pub fn new(gen: &Arc<GenData>, ctrl: &MainController) -> CustomDvsDialog {
         let mut frame = CustomDvsFrame::new();
+        frame.show_hp_picker = true;
         let init = ctrl.get_init_state();
         let species = init.as_ref().map(|s| s.solo_pkmn.species_def.clone());
         frame.config_for_target_game_and_mon(gen, species.as_deref(), ctrl.get_dvs(), Some(ctrl.get_ability_idx()), Some(ctrl.get_nature()));
@@ -1726,6 +1727,9 @@ impl AssignMoveDialog {
             if !self.focused {
                 ui.memory_mut(|m| m.request_focus(filter_id));
             }
+            // Up/Down step through the matches below rather than moving the
+            // search box's text cursor: take them before the field sees them.
+            let (up, down) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)));
             let r = field(theme, &mut self.filter).width(ui.available_width()).hint("Search moves").id(filter_id).show(ui);
             // A brand-new Modal id runs an invisible egui "sizing pass" on the
             // frame it first appears, which silently drops any focus
@@ -1740,10 +1744,19 @@ impl AssignMoveDialog {
             if !self.selected.as_ref().is_some_and(|s| visible.contains(s)) {
                 self.selected = visible.first().cloned();
             }
+            let step: isize = down as isize - up as isize;
+            if step != 0 && !visible.is_empty() {
+                let cur = self.selected.as_ref().and_then(|s| visible.iter().position(|m| m == s)).unwrap_or(0) as isize;
+                let next = (cur + step).clamp(0, visible.len() as isize - 1) as usize;
+                self.selected = Some(visible[next].clone());
+            }
             list_well(ui, theme, fit_h(ui, 320.0, 280.0), |ui| {
                 for m in &visible {
                     let is_sel = self.selected.as_deref() == Some(m.as_str());
                     let resp = list_row(ui, theme, m, is_sel);
+                    if is_sel && step != 0 {
+                        resp.scroll_to_me(None);
+                    }
                     if resp.clicked() {
                         self.selected = Some(m.clone());
                     }
@@ -1757,7 +1770,7 @@ impl AssignMoveDialog {
                     ui.vertical_centered(|ui| widgets::label_font(ui, "No moves match", theme.body(), theme.secondary));
                 }
             });
-            help(ui, theme, "Double-click a move, or press Enter to assign the selected move.");
+            help(ui, theme, "Double-click a move, or use the arrow keys and press Enter to assign the selected move.");
             // Enter anywhere in the dialog (the search field loses focus once
             // a row is clicked) is the same as pressing Assign.
             let enter = r.enter_pressed || ui.input(|i| i.key_pressed(egui::Key::Enter));
