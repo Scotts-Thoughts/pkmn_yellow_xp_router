@@ -552,8 +552,6 @@ pub struct Gen3Machine {
     queue: Arc<EventQueue>,
     /// offline only: runs the queued events (see `ProcessCtx::start`)
     processor: Option<Processor>,
-    /// the live value of the tutorial-battle flag, for the processing thread
-    tutorial_flag_now: Arc<std::sync::atomic::AtomicBool>,
 
     uninit: UninitData,
     resetting: ResettingData,
@@ -604,7 +602,6 @@ impl Gen3Machine {
             active: new_active_flag(),
             queue: EventQueue::new(),
             processor: None,
-            tutorial_flag_now: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             uninit: UninitData::default(),
             resetting: ResettingData::default(),
             battle: BattleData::default(),
@@ -637,8 +634,24 @@ impl Gen3Machine {
     }
 
     fn queue_new_event(&self, event: EventDefinition) {
+        // FRLG's Old Man swaps the bag for a demo one (BackUpPlayerBag) for
+        // the length of his tutorial battle: drop item changes seen during it.
+        // Only while the battle runs: the tutorial bit in gBattleTypeFlags stays
+        // set after the battle until the next one starts, and Emerald sets it
+        // for Wally's catch, so gating on the live bit dropped every overworld
+        // pickup (berry trees, items used) between Wally and the next battle
+        if let Some(item_def) = &event.item_event_def {
+            if self.in_tutorial_battle() {
+                log::info!("Skipping item event during tutorial battle: {}", item_def.to_string());
+                return;
+            }
+        }
         self.controller.note_queued_event(&event, &trainer_loss_flag());
         self.queue.push(event);
+    }
+
+    fn in_tutorial_battle(&self) -> bool {
+        self.cur_state == GameState::Battle && self.battle.is_tutorial_battle
     }
 
     fn load_level_up_moves(&mut self) {
@@ -1758,13 +1771,12 @@ impl Gen3Machine {
             active: self.active.clone(),
         };
         let conv = self.conv.clone();
-        let tutorial_now = self.tutorial_flag_now.clone();
-        self.processor = ctx.start("gen3-recorder-events", move |ctx, ev| process_one(ctx, ev, &conv, &tutorial_now));
+        self.processor = ctx.start("gen3-recorder-events", move |ctx, ev| process_one(ctx, ev, &conv));
     }
 }
 
 /// `_process_events` body (gen 3).
-fn process_one(ctx: &ProcessCtx, mut cur_event: EventDefinition, conv: &Gen3Converter, tutorial_now: &std::sync::atomic::AtomicBool) {
+fn process_one(ctx: &ProcessCtx, mut cur_event: EventDefinition, conv: &Gen3Converter) {
     let gen = &ctx.gen;
     if cur_event.notes == reset_flag() {
         log::info!("Resetting to last save...");
@@ -1848,11 +1860,6 @@ fn process_one(ctx: &ProcessCtx, mut cur_event: EventDefinition, conv: &Gen3Conv
         }
     } else if let Some(item_def) = cur_event.item_event_def.clone() {
         log::info!("getting item from {}", item_def.item_name);
-        // skip item events during tutorial battles
-        if tutorial_now.load(Ordering::SeqCst) {
-            log::info!("Skipping item event during tutorial battle: {}", item_def.to_string());
-            return;
-        }
         let mut item = gen.item_db().get_item(&item_def.item_name).cloned();
         if item.is_none() {
             if let Some(full) = resolve_tm_name(gen, &item_def.item_name) {
@@ -1993,9 +2000,6 @@ impl GameRecorder for Gen3Machine {
 
     fn startup(&mut self, store: &PropertyStore) {
         self.active.store(true, Ordering::SeqCst);
-        if let Some(k) = &self.keys.tutorial_battle_flag {
-            self.tutorial_flag_now.store(store.truthy(k), Ordering::SeqCst);
-        }
         self.cur_state = GameState::Uninitialized;
         self.on_enter(GameState::Uninitialized, store);
         self.controller.set_game_state(self.cur_state);
@@ -2004,9 +2008,6 @@ impl GameRecorder for Gen3Machine {
     }
 
     fn handle_event(&mut self, store: &PropertyStore, new: &GameHookProperty, prev: &GameHookProperty) {
-        if self.keys.tutorial_battle_flag.as_deref() == Some(new.path.as_str()) {
-            self.tutorial_flag_now.store(new.truthy(), Ordering::SeqCst);
-        }
         if self.debug_mode && new.path != self.keys.gametime_seconds && !new.path.contains("audio") {
             log::info!("Change of {} from {} to {} for state {}", new.path, py_str(&prev.value), py_str(&new.value), self.cur_state);
         }

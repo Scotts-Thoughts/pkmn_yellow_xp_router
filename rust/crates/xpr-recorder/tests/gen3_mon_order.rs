@@ -653,3 +653,38 @@ fn a_missed_send_out_keeps_the_prediction_for_the_mons_not_seen() {
     assert_eq!(team_of(&gen, &closed), ["Swablu", "Altaria", "Pelipper", "Skarmory", "Tropius"]);
     sim.machine.shutdown();
 }
+
+/// Wally's catching demo sets the tutorial bit of `gBattleTypeFlags`, and the
+/// game leaves the flags as they are after the battle. Items picked up in the
+/// overworld afterwards (an Oran Berry from a Route 104 tree) must still be
+/// recorded: the tutorial skip used to read the live bit and dropped them.
+#[test]
+fn items_after_wallys_tutorial_are_recorded() {
+    let gen = emerald();
+    let (mut sim, log) = record(&gen, None);
+    let k = sim.keys.clone();
+    let tutorial = k.tutorial_battle_flag.clone().expect("emerald has the tutorial flag");
+
+    // the demo battle: wild, the tutorial bit raised with the battle flag
+    sim.batch(&[(&k.battle_flag, json!(false)), (&tutorial, json!(true))]);
+    sim.tick(1);
+    let lead = sim.lead_changes(&[("Ralts", 5)]);
+    sim.apply(lead);
+    sim.set(&k.battle_outcome, Value::Null);
+    sim.set(&k.battle_flag, json!(true));
+    sim.set(&k.battle_background_tiles, json!(44));
+    sim.tick(4);
+    sim.set(&k.battle_outcome, json!("CAUGHT"));
+    sim.tick(1);
+    sim.set(&k.battle_background_tiles, json!(0));
+    sim.tick(4);
+    assert!(sim.store.truthy(&tutorial), "the bit stays set after the battle, as in the game");
+
+    // a berry tree on Route 104
+    sim.batch(&[(&k.berry_type[0], json!("ORAN BERRY")), (&k.berry_quantity[0], json!(2))]);
+    sim.tick(4);
+
+    let events = wait_for_events(&log, 1);
+    let items: Vec<String> = events.iter().filter_map(|d| d.item_event_def.as_ref()).map(|i| format!("{} x{} {}", i.item_name, i.item_amount, i.is_acquire)).collect();
+    assert_eq!(items, vec!["Oran Berry x2 true".to_string()], "events: {:?}", events);
+}

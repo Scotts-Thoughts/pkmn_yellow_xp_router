@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub const APP_VERSION: &str = "v6.3f";
+pub const APP_VERSION: &str = "v6.3g";
 pub const APP_RELEASE_DATE: &str = "2026-Dec-01";
 
 pub const APP_NAME: &str = "pkmn_xp_router";
