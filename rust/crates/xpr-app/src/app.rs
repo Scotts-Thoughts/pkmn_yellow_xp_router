@@ -30,6 +30,7 @@ use crate::dialogs::{
     DialogCtx, DialogOutcome, FinalTrainersDialog, HighlightColorDialog, LoadRouteDialog, MatchupExportDialog, MessageBox,
     MsgButtons, MsgChoice, MsgTag, NewFolderDialog, ShortcutsDialog, TransferDialog, UpdateDialog,
 };
+use crate::battle_sim::{self, BattleSim};
 use crate::event_details::{DetailsActions, EventDetails, MAP_TAB};
 use crate::filter_bar::FilterBar;
 use crate::map::{MapAction, MapView};
@@ -252,7 +253,8 @@ impl XprApp {
         let shortcuts = ShortcutMap::from_config(&cfg);
         let landing = LandingPage::new(&cfg);
         let route_list = RouteList::new(&cfg);
-        let details = EventDetails::new(&cfg);
+        let mut details = EventDetails::new(&cfg);
+        details.battle_sim = Some(BattleSim::start(battle_sim::PORT, cc.egui_ctx.clone()));
         let pre_state_fraction = cfg.get_pre_state_left_fraction();
         let battle_fraction = cfg.get_battle_summary_left_fraction();
         let map_fraction = cfg.get_map_left_fraction();

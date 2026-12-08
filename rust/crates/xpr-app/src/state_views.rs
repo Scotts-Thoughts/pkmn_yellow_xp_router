@@ -8,9 +8,10 @@ use xpr_data::model::{EnemyPkmn, StatBlock};
 use xpr_data::{BadgeList, GenData};
 use xpr_engine::{Inventory, RouteState};
 use xpr_ui_kit::theme::Theme;
-use xpr_ui_kit::widgets::{self, fmt_thousands, CARD_TITLE_H};
+use xpr_ui_kit::widgets::{self, fmt_thousands, StyledButton, CARD_TITLE_H};
 
 use crate::assets::Assets;
+use crate::battle_sim::SimButton;
 use crate::pp_ledger::{fmt_pp, PpChange, PpSnapshot};
 
 /// Gap between cards.
@@ -86,7 +87,10 @@ fn row_h(ui: &Ui, font: &FontId) -> f32 {
 // Identity header
 // ---------------------------------------------------------------------------
 
-pub fn identity_header(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, last: Option<&LastPkmn>, has_state: bool, assets: &mut Assets, before: &BeforeInfo) {
+/// Returns true when the Battle Simulator button (`sim`) was clicked.
+#[allow(clippy::too_many_arguments)]
+pub fn identity_header(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, last: Option<&LastPkmn>, has_state: bool, assets: &mut Assets, before: &BeforeInfo, sim: Option<&SimButton>) -> bool {
+    let mut clicked_sim = false;
     let tile = 68.0;
     let pad = egui::Margin { left: 16, right: 16, top: 14, bottom: 14 };
     widgets::card(ui, theme, Some(pad), |ui| {
@@ -136,6 +140,12 @@ pub fn identity_header(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, last: 
                 let pill_rect = Rect::from_min_size(Pos2::new(r.min.x + name_w + 10.0, r.min.y), Vec2::new(main_w - name_w - 10.0, name_h));
                 let mut pill_ui = ui.new_child(egui::UiBuilder::new().max_rect(pill_rect).layout(Layout::left_to_right(Align::Center)));
                 widgets::pill(&mut pill_ui, theme, &format!("Lv {}", p.level), theme.primary, theme.pill_bg(), theme.pill_border());
+                // ... and the Battle Simulator button at the row's right end
+                if let Some(b) = sim {
+                    let mut left = pill_ui.available_rect_before_wrap();
+                    left.min.x += 10.0;
+                    clicked_sim = sim_button(ui, theme, left, b);
+                }
                 // row 2: ability · nature · held item
                 if show_meta {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(main_w, line_h), Sense::hover());
@@ -192,6 +202,23 @@ pub fn identity_header(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, last: 
             }
         });
     });
+    clicked_sim
+}
+
+/// The "Send to Battle Simulator" button, right-aligned in `area` (its short
+/// label where the full one doesn't fit). True when clicked.
+fn sim_button(ui: &mut Ui, theme: &Theme, area: Rect, b: &SimButton) -> bool {
+    let font = theme.body();
+    let pad = Vec2::new(10.0, 2.0);
+    let fits = |t: &str| widgets::text_width(ui, t, &font) + 2.0 * pad.x + 2.0 <= area.width();
+    let label = if fits(b.label) { b.label } else { b.short };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)));
+    let r = StyledButton::new(theme, egui::RichText::new(label).font(font)).enabled(b.enabled).padding(pad).min_size(Vec2::new(0.0, area.height())).show(&mut child);
+    let clicked = r.clicked();
+    if !b.hover.is_empty() {
+        r.on_hover_text(&b.hover).on_disabled_hover_text(&b.hover);
+    }
+    clicked
 }
 
 // ---------------------------------------------------------------------------
@@ -632,13 +659,15 @@ pub struct StateViewerClicks {
     /// the cards-row height the user settled on (Expand / Collapse, or the
     /// end of a drag), to save; `Some(None)` is the default height
     pub bag_height: Option<Option<f32>>,
+    /// the header's Battle Simulator button
+    pub send_to_sim: bool,
 }
 
 /// `bag_h` is the cards-row height the user picked (dragged or expanded);
 /// `None` fits the row to the Stats and Moves cards. It is updated live
 /// while the resize handle is dragged.
 #[allow(clippy::too_many_arguments)]
-pub fn state_viewer(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, state: Option<&RouteState>, pp: Option<&MovesPp>, last_pkmn: &mut Option<LastPkmn>, bag_h: &mut Option<f32>, assets: &mut Assets, before: &BeforeInfo) -> StateViewerClicks {
+pub fn state_viewer(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, state: Option<&RouteState>, pp: Option<&MovesPp>, last_pkmn: &mut Option<LastPkmn>, bag_h: &mut Option<f32>, assets: &mut Assets, before: &BeforeInfo, sim: Option<&SimButton>) -> StateViewerClicks {
     if let Some(s) = state {
         *last_pkmn = Some(LastPkmn {
             pkmn: s.solo_pkmn.get_pkmn_obj(&s.badges, None),
@@ -649,7 +678,7 @@ pub fn state_viewer(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, state: Op
         });
     }
     let last = last_pkmn.as_ref();
-    identity_header(ui, theme, gen, last, state.is_some(), assets, before);
+    let send_to_sim = identity_header(ui, theme, gen, last, state.is_some(), assets, before, sim);
     ui.add_space(CARD_GAP);
 
     let n_stat_rows = if gen.map(|g| g.get_generation()).unwrap_or(3) == 1 { 5 } else { 6 };
@@ -671,7 +700,7 @@ pub fn state_viewer(ui: &mut Ui, theme: &Theme, gen: Option<&GenData>, state: Op
             add(ui);
         });
     };
-    let mut clicks = StateViewerClicks::default();
+    let mut clicks = StateViewerClicks { send_to_sim, ..Default::default() };
     if two_rows {
         let avail = content_w - CARD_GAP;
         let stats_w = (avail * 0.65).max(360.0);

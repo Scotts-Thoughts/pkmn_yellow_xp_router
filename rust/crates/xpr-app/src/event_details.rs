@@ -18,6 +18,7 @@ use crate::battle::BattleController;
 use crate::battle_ui::{BattleSummaryUi, BattleUiActions};
 use crate::controller::MainController;
 use crate::editors::{EditorCtx, EventEditors, NotesEditor};
+use crate::battle_sim::{self, BattleSim};
 use crate::state_views::{self, BeforeInfo, LastPkmn};
 
 /// Side gutter of the pre-event state pane.
@@ -74,6 +75,8 @@ pub struct EventDetails {
     /// the Pre-Event State cards-row height the user dragged / expanded to
     bag_h: Option<f32>,
     editor_reload_pending: bool,
+    /// the Battle Simulator running on this PC, looked for by the app
+    pub battle_sim: Option<BattleSim>,
 }
 
 /// Whether the selected event `id` shows a battle: an item without a learn
@@ -114,6 +117,7 @@ impl EventDetails {
             last_pkmn: None,
             bag_h: cfg.get_pre_state_bag_height().map(|v| v as f32),
             editor_reload_pending: false,
+            battle_sim: None,
         }
     }
 
@@ -661,7 +665,15 @@ impl EventDetails {
                 let gen = ctrl.gen();
                 let state = self.current_init_state.clone();
                 let before = Self::before_info(ctrl);
-                let clicks = state_views::state_viewer(ui, theme, gen.as_deref(), state.as_deref(), moves_pp.as_ref(), &mut self.last_pkmn, &mut self.bag_h, assets, &before);
+                // only while the simulator is open, and for a Pokémon that is there
+                let sim_button = match (&self.battle_sim, &gen, &state) {
+                    (Some(sim), Some(g), Some(_)) => sim.button(g.get_generation()),
+                    _ => None,
+                };
+                let clicks = state_views::state_viewer(ui, theme, gen.as_deref(), state.as_deref(), moves_pp.as_ref(), &mut self.last_pkmn, &mut self.bag_h, assets, &before, sim_button.as_ref());
+                if let (true, Some(sim), Some(g), Some(st)) = (clicks.send_to_sim, &self.battle_sim, &gen, &state) {
+                    sim.send(battle_sim::payload(g, st, moves_pp.as_ref().map(|m| &m.snapshot), &before.label));
+                }
                 bag_height = clicks.bag_height;
                 if clicks.move_slot.is_some() {
                     actions.pre_state_assign_move_slot = clicks.move_slot;

@@ -531,49 +531,51 @@ impl BattleController {
         (last_for_stat, last_any)
     }
 
-    /// `adjust_vitamin_for_stat(stat, delta, _skip_refresh)`
-    pub fn adjust_vitamin_for_stat(&mut self, cfg: &Config, ctrl: &mut MainController, stat: &str, delta: i64, skip_refresh: bool) {
-        let Some(gid) = self.summary.event_group_id else { return };
-        let Some(vit_name) = BattleController::stat_to_vitamin_name(ctrl, stat) else { return };
-        let saved = self.summary.save_transient_state();
-        self.summary.suppress_refresh = true;
+    /// One step of `adjust_vitamin_for_stat`: apply `delta` to the stat's
+    /// shadow event (or start one over the last enabled vitamin for the
+    /// stat). Returns the part of a negative delta this step couldn't remove.
+    ///
+    /// Going down to 0 keeps the shadowed original disabled. It used to be
+    /// re-enabled, so stepping 1 -> 0 jumped the count back to the original
+    /// total.
+    fn apply_vitamin_delta_step(&mut self, ctrl: &mut MainController, gid: NodeId, stat: &str, vit_name: &str, delta: i64) -> i64 {
         let shadow_info = self.summary.vitamin_shadows.get(stat).cloned();
         match shadow_info {
             Some((Some(shadow_id), original_id)) => {
                 let shadow_amount = ctrl.router.group(shadow_id).and_then(|g| g.event_definition.vitamin.as_ref()).map(|v| v.amount);
-                match shadow_amount {
-                    Some(amount) => {
-                        let new_amount = amount + delta;
-                        if new_amount > 0 {
-                            ctrl.update_existing_event(shadow_id, EventDefinition::with_vitamin(VitaminEventDefinition::new(&vit_name, new_amount)));
-                        } else {
-                            ctrl.delete_events(&[shadow_id]);
-                            if let Some(orig_id) = original_id {
-                                if ctrl.router.obj_kind(orig_id) == Some(ObjKind::Group) {
-                                    let def = {
-                                        let g = ctrl.router.node_mut(orig_id).and_then(|n| n.as_group_mut());
-                                        g.map(|g| {
-                                            g.set_enabled_status(true);
-                                            g.event_definition.clone()
-                                        })
-                                    };
-                                    if let Some(d) = def {
-                                        ctrl.update_existing_event(orig_id, d);
-                                    }
-                                }
-                            }
-                            self.summary.vitamin_shadows.remove(stat);
-                        }
+                let Some(amount) = shadow_amount else {
+                    // the shadow was deleted out from under us
+                    self.summary.vitamin_shadows.remove(stat);
+                    return delta;
+                };
+                let new_amount = amount + delta;
+                if new_amount > 0 {
+                    ctrl.update_existing_event(shadow_id, EventDefinition::with_vitamin(VitaminEventDefinition::new(vit_name, new_amount)));
+                    return 0;
+                }
+                ctrl.delete_events(&[shadow_id]);
+                match original_id {
+                    Some(orig) if ctrl.router.obj_kind(orig) == Some(ObjKind::Group) => {
+                        self.summary.vitamin_shadows.insert(stat.to_string(), (None, Some(orig)));
                     }
-                    None => {
+                    _ => {
                         self.summary.vitamin_shadows.remove(stat);
                     }
                 }
+                new_amount
+            }
+            Some((None, Some(orig))) if delta > 0 && ctrl.router.obj_kind(orig) == Some(ObjKind::Group) => {
+                // back up from 0: shadow the (still disabled) original again
+                let shadow_id = ctrl.new_event(EventDefinition::with_vitamin(VitaminEventDefinition::new(vit_name, delta)), Some(orig), None, None, false);
+                self.summary.vitamin_shadows.insert(stat.to_string(), (shadow_id, Some(orig)));
+                0
             }
             _ => {
                 let (last_for_stat, last_any) = self.find_last_vitamins(ctrl, stat);
                 if let Some(orig) = last_for_stat {
                     let orig_amount = ctrl.router.group(orig).and_then(|g| g.event_definition.vitamin.as_ref()).map(|v| v.amount).unwrap_or(0);
+                    // an amount of 0 counts as 1 (see `get_vitamins_used_per_stat`)
+                    let orig_amount = if orig_amount == 0 { 1 } else { orig_amount };
                     let new_amount = orig_amount + delta;
                     let def = {
                         let g = ctrl.router.node_mut(orig).and_then(|n| n.as_group_mut());
@@ -586,19 +588,43 @@ impl BattleController {
                         ctrl.update_existing_event(orig, d);
                     }
                     if new_amount > 0 {
-                        let shadow_id = ctrl.new_event(EventDefinition::with_vitamin(VitaminEventDefinition::new(&vit_name, new_amount)), Some(orig), None, None, false);
+                        let shadow_id = ctrl.new_event(EventDefinition::with_vitamin(VitaminEventDefinition::new(vit_name, new_amount)), Some(orig), None, None, false);
                         self.summary.vitamin_shadows.insert(stat.to_string(), (shadow_id, Some(orig)));
+                        0
                     } else {
                         self.summary.vitamin_shadows.insert(stat.to_string(), (None, Some(orig)));
+                        new_amount
                     }
                 } else if delta > 0 {
                     let shadow_id = match last_any {
-                        Some(la) => ctrl.new_event(EventDefinition::with_vitamin(VitaminEventDefinition::new(&vit_name, delta)), Some(la), None, None, false),
-                        None => ctrl.new_event(EventDefinition::with_vitamin(VitaminEventDefinition::new(&vit_name, delta)), None, Some(gid), None, false),
+                        Some(la) => ctrl.new_event(EventDefinition::with_vitamin(VitaminEventDefinition::new(vit_name, delta)), Some(la), None, None, false),
+                        None => ctrl.new_event(EventDefinition::with_vitamin(VitaminEventDefinition::new(vit_name, delta)), None, Some(gid), None, false),
                     };
                     self.summary.vitamin_shadows.insert(stat.to_string(), (shadow_id, None));
+                    0
+                } else {
+                    // nothing left to remove
+                    0
                 }
             }
+        }
+    }
+
+    /// `adjust_vitamin_for_stat(stat, delta, _skip_refresh)`
+    pub fn adjust_vitamin_for_stat(&mut self, cfg: &Config, ctrl: &mut MainController, stat: &str, delta: i64, skip_refresh: bool) {
+        let Some(gid) = self.summary.event_group_id else { return };
+        let Some(vit_name) = BattleController::stat_to_vitamin_name(ctrl, stat) else { return };
+        let saved = self.summary.save_transient_state();
+        self.summary.suppress_refresh = true;
+        // A burst of clicks arrives as one delta, which may remove more than
+        // the last vitamin event holds: keep peeling earlier events until
+        // the whole delta is applied (or there is nothing left to remove).
+        let mut remaining = delta;
+        for _ in 0..64 {
+            if remaining == 0 {
+                break;
+            }
+            remaining = self.apply_vitamin_delta_step(ctrl, gid, stat, &vit_name, remaining);
         }
         self.summary.suppress_refresh = false;
         // the cascade's reload (keeps the shadows the Python code holds on the controller)

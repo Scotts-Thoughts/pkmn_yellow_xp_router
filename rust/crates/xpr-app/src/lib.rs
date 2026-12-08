@@ -6,6 +6,7 @@ pub mod app;
 pub mod crash_dump;
 pub mod assets;
 pub mod battle;
+pub mod battle_sim;
 pub mod compare;
 pub mod battle_ui;
 pub mod controller;
