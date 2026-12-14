@@ -116,7 +116,7 @@ names are the router's (`"Double Edge"` in gen 1); look them up in
   not rustfmt-formatted (long lines); format by hand in the surrounding style.
 - `Stroke::new(1.0_f32, ..)`: write float literals passed to egui generics with
   `_f32` (plain `1.0` is a future-incompat warning).
-- **Raw input must respect dialogs** (repo `CLAUDE.md`): prefer real widgets
+- **Raw input must respect dialogs** (repo `AGENTS.md`): prefer real widgets
   (`ui.interact`, `allocate_exact_size(.., Sense::click())`, `Response::clicked()`).
   Any raw read (`ui.input(|i| i.pointer..)`, `key_pressed`, `consume_key`)
   first checks `xpr_ui_kit::modal::pointer_blocked(ui)` (pointer) or

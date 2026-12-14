@@ -678,7 +678,7 @@ engine-owned.
 - **Moves card context menu.** Right-click a move row to get `Use <item>
   on <move>` for each PP item in the bag. This inserts the event before
   the selected event. Left-click keeps opening the tutor dialog.
-- **Modal rule (CLAUDE.md).** Everything above uses real widgets
+- **Modal rule (AGENTS.md).** Everything above uses real widgets
   (`ui.interact`, `context_menu`, dialogs through `dialogs::modal`). If
   any raw pointer or key read is added, check `behind_modal` and add a
   case to `tests/modal_input.rs`.

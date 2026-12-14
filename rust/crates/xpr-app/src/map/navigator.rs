@@ -52,7 +52,7 @@ impl Navigator {
             return false;
         }
         // every raw read on the viewport stands down behind a modal dialog
-        // (CLAUDE.md "raw input must respect modal dialogs"); `tests/map_modal_input.rs` covers this
+        // (AGENTS.md "raw input must respect modal dialogs"); `tests/map_modal_input.rs` covers this
         if behind_modal(ui) {
             return false;
         }
@@ -106,7 +106,7 @@ impl Navigator {
     /// after theirs in the same frame (`cards.rs`, the focus banner in
     /// `mod.rs::viewport`), so it paints on top of them, same as an open
     /// dialog paints on top of all three (it is drawn later still, as a
-    /// wholly separate call after the map view; see CLAUDE.md).
+    /// wholly separate call after the map view; see AGENTS.md).
     pub fn draw(view: &mut MapView, ui: &mut Ui, vp: Rect, theme: &Theme) {
         if !view.toggles.navigator {
             view.navigator.rect = None;

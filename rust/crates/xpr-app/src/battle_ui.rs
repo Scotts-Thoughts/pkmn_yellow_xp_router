@@ -56,7 +56,17 @@ pub struct Geometry {
     pub mon_pair_rects: Vec<Rect>,
     /// (left edge, right edge) of the first visible divider
     pub divider_x: Option<(f32, f32)>,
+    /// The narrowest move column (points) at which nothing drawn last frame
+    /// would overlap: the widest damage / kill / recoil line, a header's
+    /// move name plus its trailing widgets, or a matchup title plus the
+    /// Intimidate / Download labels beside it (a quarter of its half).
+    /// Exports size their canvas from it (`screenshot::battle_layout_width`).
+    pub needed_col_w: f32,
 }
+
+/// Gap kept between a left-aligned and a right-aligned text sharing a line
+/// ("12 - 15" ... "40 - 48%"), when measuring `Geometry::needed_col_w`.
+const TEXT_PAIR_GAP: f32 = 14.0;
 
 #[derive(Clone, Debug, Default)]
 struct SetupMovesState {
@@ -105,6 +115,8 @@ pub struct BattleSummaryUi {
     pub geometry: Geometry,
     test_move_typed: [String; 4],
     all_moves_cache: Vec<String>,
+    /// `Geometry::needed_col_w` as this frame's columns report it.
+    needed_col_w: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,6 +166,7 @@ impl BattleSummaryUi {
             geometry: Geometry::default(),
             test_move_typed: Default::default(),
             all_moves_cache: Vec::new(),
+            needed_col_w: 0.0,
         }
     }
 
@@ -287,6 +300,7 @@ impl BattleSummaryUi {
         let base_frame = egui::Frame::new().inner_margin(egui::Margin::same(2));
         let mut mon_pair_rects: Vec<Rect> = Vec::new();
         let mut divider_x: Option<(f32, f32)> = None;
+        self.needed_col_w = 0.0;
         let inner = base_frame.show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
             // Capture the panel width before anything above the matchups is
@@ -317,7 +331,7 @@ impl BattleSummaryUi {
                 }
             }
         });
-        self.geometry = Geometry { base_rect: Some(inner.response.rect), mon_pair_rects, divider_x };
+        self.geometry = Geometry { base_rect: Some(inner.response.rect), mon_pair_rects, divider_x, needed_col_w: self.needed_col_w };
         // drag & drop of matchups: release handling
         if self.drag_src.is_some() && ui.input(|i| i.pointer.any_released()) {
             if let (Some(src), Some((target, top))) = (self.drag_src, self.drop_indicator) {
@@ -698,6 +712,30 @@ impl BattleSummaryUi {
                 };
                 draw_titled(ui, left_center_x, &player_text, if show_player_icon { player_icon_tex.as_ref() } else { None });
                 draw_titled(ui, right_center_x, &enemy_text, if show_enemy_icon { enemy_icon.as_ref() } else { None });
+                // Room each half needs: its centered title, with the labels
+                // right-aligned in that half (Intimidate, Download) kept clear
+                // on both sides of the center. A half spans four columns.
+                {
+                    let screenshot = self.screenshot_mode.is_some();
+                    let intim_w = widgets::text_width(ui, "Intimidate", &theme.body()) + 4.0 + 16.0 + 8.0 + 4.0;
+                    let shows_intim = |player: bool| bc.summary.pokemon_has_intimidate(mon_idx as i64, player) && (!screenshot || bc.summary.is_intimidate_active(mon_idx as i64, player));
+                    let mut player_right = if shows_intim(true) { intim_w } else { 0.0 };
+                    if mon_idx == 0 {
+                        if let Some(stat) = bc.summary.player_download_stat() {
+                            let name = if stat == consts::ATK { "Atk" } else { "Sp. Atk" };
+                            player_right += widgets::text_width(ui, &format!("Download: {name} +1"), &theme.body()) + 8.0;
+                        }
+                    }
+                    let mut enemy_right = if shows_intim(false) { intim_w } else { 0.0 };
+                    if !screenshot {
+                        enemy_right += 58.0;
+                    }
+                    let title_w = |text: &str, icon: bool| widgets::text_width(ui, text, &bold) + if icon { 32.0 } else { 0.0 };
+                    let player_half = title_w(&player_text, show_player_icon) + 2.0 * (player_right + 8.0);
+                    let enemy_half = title_w(&enemy_text, show_enemy_icon) + 2.0 * (enemy_right + 8.0);
+                    // header col_w = (full_w - 24) / 8; content col_w = (full_w - 14) / 8
+                    self.needed_col_w = self.needed_col_w.max(player_half.max(enemy_half) / 4.0 + 2.0);
+                }
                 // corner: drag grip + chevron + enemy icon (viewing mode only)
                 if self.screenshot_mode.is_none() {
                     let mut x = header_rect.min.x + 6.0;
@@ -1052,6 +1090,21 @@ impl BattleSummaryUi {
             // Exact, never floored: a floor here is what pushed the "+" off
             // the right edge at narrow widths.
             let name_w = (avail - reserved_right).max(0.0);
+            // The header at its natural width: the full move name beside its
+            // trailing widgets (Metronome's dropdown as wide as its pick).
+            {
+                let custom_need = if !show_custom_now {
+                    0.0
+                } else if is_metronome {
+                    let pick = metronome_selection.as_deref().unwrap_or("");
+                    widgets::text_width(&header_ui, pick, &theme.body()).max(METRONOME_DROPDOWN_MIN_W) + 24.0 + header_spacing_x
+                } else {
+                    70.0 + header_spacing_x
+                };
+                let name_need = if move_name.is_some() || is_test_move { name_full_w + 8.0 } else { 0.0 };
+                let fixed = reserved_right - if show_custom_now { custom_w + header_spacing_x } else { 0.0 };
+                self.needed_col_w = self.needed_col_w.max(name_need + fixed + custom_need + 6.0 + 4.0);
+            }
             // Mimic's dropdown already shows the mimicked move name, so its
             // "Mimic" label goes away as soon as it would have to be elided
             // rather than lingering as a lone "…". Metronome's goes whenever
@@ -1193,6 +1246,10 @@ impl BattleSummaryUi {
                     // A fixed amount (OHKO, Seismic Toss, ...) shows once, not as "X - X".
                     let span = |lo: i64, hi: i64, suffix: &str| if lo == hi { format!("{}{}", lo, suffix) } else { format!("{} - {}{}", lo, hi, suffix) };
                     let font = theme.body();
+                    for (l, r) in [(span(m.min_damage, m.max_damage, ""), span(pct(m.min_damage), pct(m.max_damage), "%")), (span(m.crit_min_damage, m.crit_max_damage, ""), span(pct(m.crit_min_damage), pct(m.crit_max_damage), "%"))] {
+                        let need = 4.0 + widgets::text_width(ui, &l, &font) + TEXT_PAIR_GAP + widgets::text_width(ui, &r, &font) + 4.0;
+                        self.needed_col_w = self.needed_col_w.max(need + 4.0);
+                    }
                     let row1_y = rrect.min.y + 8.5;
                     let row2_y = rrect.min.y + 25.5;
                     ui.painter().text(Pos2::new(rrect.min.x + 4.0, row1_y), Align2::LEFT_CENTER, span(m.min_damage, m.max_damage, ""), font.clone(), range_fg);
@@ -1219,6 +1276,11 @@ impl BattleSummaryUi {
             let (krect, _) = ui.allocate_exact_size(Vec2::new(w, kill_h), Sense::hover());
             ui.painter().rect_filled(krect, CornerRadius { sw: 6, se: 6, nw: 0, ne: 0 }, kill_bg);
             let font = if kill_bold { theme.body_bold() } else { theme.body() };
+            for ((d, _), (p, _)) in desc_lines.iter().zip(pct_lines.iter()) {
+                let gap = if p.is_empty() { 0.0 } else { TEXT_PAIR_GAP };
+                let need = 4.0 + widgets::text_width(ui, d, &font) + gap + widgets::text_width(ui, p, &font) + 4.0;
+                self.needed_col_w = self.needed_col_w.max(need + 4.0);
+            }
             for (i, (d, c)) in desc_lines.iter().enumerate() {
                 let y = krect.min.y + 1.0 + i as f32 * line_h;
                 ui.painter().text(Pos2::new(krect.min.x + 4.0, y), Align2::LEFT_TOP, d, font.clone(), *c);

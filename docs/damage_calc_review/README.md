@@ -12,7 +12,7 @@ touch the calc).
 ## What this is
 
 A line-by-line audit of the app's damage calculation for every damaging move in every supported game, verified
-against the game decompilations listed in `CLAUDE.md`:
+against the game decompilations listed in `AGENTS.md`:
 
 | Gen | Games | Verified against | Detail file |
 |---|---|---|---|

@@ -1,5 +1,5 @@
 //! Input under a modal dialog on the map view — the map-side counterpart of
-//! `modal_input.rs` (CLAUDE.md "raw input must respect modal dialogs").
+//! `modal_input.rs` (AGENTS.md "raw input must respect modal dialogs").
 //! `egui::Modal` blocks widgets only; the map's raw reads (its keys, Escape,
 //! the map list's click-outside, and every graphics tool that reads the
 //! pointer or keys directly: marquee, ruler, navigator, keyboard marker

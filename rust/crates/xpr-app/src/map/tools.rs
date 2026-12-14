@@ -92,7 +92,7 @@ impl ToolState {
 
     /// Single-letter tool keys (H / M / R). Called only while no text field
     /// has focus and no modal dialog is up (the caller in `mod.rs`
-    /// guarantees both; see CLAUDE.md "raw input must respect modal
+    /// guarantees both; see AGENTS.md "raw input must respect modal
     /// dialogs").
     pub fn handle_keys(&mut self, ctx: &egui::Context) {
         ctx.input(|i| {
@@ -113,7 +113,7 @@ impl ToolState {
     /// `resp` is a widget `Response` (from `ui.allocate_rect`), so its
     /// `dragged` / `drag_started` / `drag_stopped` / `clicked` are already
     /// blocked by an open `egui::Modal` the way `mod.rs`'s own pan / click
-    /// handling is (CLAUDE.md "raw input must respect modal dialogs": a
+    /// handling is (AGENTS.md "raw input must respect modal dialogs": a
     /// modal blocks *widgets* automatically). Only the raw pointer / key
     /// reads below it (`press_origin`, the Shift / Space modifiers) need the
     /// explicit `behind_modal` guard, and only for *starting* something new

@@ -339,7 +339,7 @@ points at the recorder or mapper.
 | `xpr-app/src/move_stats_server.rs` | Unchanged; 3DS routes serve empty move stats until the mappers gain `battle.move_tracking.*`. |
 | `xpr-mobile/src/session/library.rs` | Version list and `gen_num` arms for 6/7; `platform()` -> "Nintendo 3DS". `cargo test -p xpr-mobile`. iOS Swift side needs nothing beyond what the JSON already drives (check the version picker). |
 | `docs/rust_port/recording/gen6.md`, `gen7.md`, `README.md`, `KNOWN_ISSUES.md`, `PORT_STATUS.md`, `AGENTS.md` | Behaviour tables, mapper requirements (which mapper version, re-run `make-3ds-mappers.py` after a Poke-A-Byte update), the 3DS replay recipe (azahar folder copy), known gaps (Mega/Z, affection, O-Powers). Update `gen6plus_mappers.md` section 4 to point at section 2 here. |
-| `CLAUDE.md` | A gen 6/7 line under "Game decompilation repos": no decomps exist; the references are PKHeX, pkNX and the ROM extractor in `tools/data/gen67`. |
+| `AGENTS.md` | A gen 6/7 line under "Game decompilation repos": no decomps exist; the references are PKHeX, pkNX and the ROM extractor in `tools/data/gen67`. |
 
 ## 10. Order of work and checkpoints
 

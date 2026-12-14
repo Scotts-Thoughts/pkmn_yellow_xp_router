@@ -133,6 +133,9 @@ pub struct RouteList {
     drop_target: Option<(Option<NodeId>, DropPos)>,
     last_used_flatten_filter: bool,
     col_widths: Vec<f32>,
+    /// The columns' combined width (points) as last drawn: what an export
+    /// needs to show every column without a horizontal scroll.
+    pub columns_width: f32,
     highlight_colors: HashMap<String, Color32>,
     folder_fg: Option<Color32>,
     pub focused: bool,
@@ -177,6 +180,7 @@ impl RouteList {
             drop_target: None,
             last_used_flatten_filter: false,
             col_widths: COLUMN_DEFS.iter().map(|(_, w)| *w).collect(),
+            columns_width: 0.0,
             highlight_colors: HashMap::new(),
             folder_fg: None,
             focused: false,
@@ -778,7 +782,8 @@ impl RouteList {
         }
         let fit = &self.fit_widths;
         let widths: Vec<f32> = (0..COLUMN_DEFS.len()).map(|i| if COLUMN_DEFS[i].1 < 0.0 { fit[i] } else { self.col_widths[i] }).collect();
-        let total_w: f32 = widths.iter().sum::<f32>().max(ui.available_width());
+        self.columns_width = widths.iter().sum::<f32>();
+        let total_w: f32 = self.columns_width.max(ui.available_width());
 
         let outer = egui::Frame::new().fill(theme.bg_lighter).stroke(Stroke::new(1.0_f32, theme.border));
         outer.show(ui, |ui| {

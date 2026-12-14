@@ -39,8 +39,7 @@ use crate::quick_add::QuickAddPopover;
 use crate::recorder_glue::{gamehook_url, Recorder};
 use crate::route_index::RouteIndex;
 use crate::route_list::{ListActions, RouteList};
-use crate::battle_ui::BattleUiActions;
-use crate::screenshot::{rect_to_pixels, save_cropped, Offscreen, ShotKind, CARD_RADIUS};
+use crate::screenshot::{self, save_cropped, ShotKind};
 use crate::summaries::{setup_summary_text, RunSummary};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -629,7 +628,7 @@ impl XprApp {
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // the map's own export dialog (`map/export.rs`) is a modal too, but
         // lives outside `self.dialog` / `self.message`; shortcuts must stand
-        // down for it exactly as they do for those (CLAUDE.md "raw input
+        // down for it exactly as they do for those (AGENTS.md "raw input
         // must respect modal dialogs")
         if self.dialog.is_some() || self.message.is_some() || self.map.export.is_open() {
             return;
@@ -1680,111 +1679,30 @@ Saved as {}", report.summary_text(), path.display()), MsgButtons::Ok, MsgTag::In
                 crate::map::export::ExportOutcome::Copied { .. } => Err("internal error: expected a file export".to_string()),
             };
         }
-        let ppp = ctx.pixels_per_point();
-        let max_texture_side = ctx.input(|i| i.max_texture_side);
-        let mut off = Offscreen::new(&self.theme, ppp, max_texture_side);
+        // Sized for a 1920x1080 video canvas, not the window (`screenshot`'s
+        // "Export sizing"): a fixed layout width, then a scale from the
+        // graphic's size. The window's DPI scaling plays no part.
+        let max_texture_side = ctx.input(|i| i.max_texture_side).max(8192);
         let theme = self.theme.clone();
         let canvas = match kind {
             ShotKind::EventList => {
-                // the list body at its on-screen size and scroll position
+                // the list body at its on-screen height and scroll position
                 let size = self.event_list_rect.ok_or("no event list on screen")?.size();
-                let route_list = &mut self.route_list;
-                let (cfg, ctrl) = (&self.cfg, &mut self.ctrl);
-                let prims = off.render(size, 3, |root| {
-                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
-                        route_list.export_ui(ui, &theme, cfg, ctrl);
-                    });
-                });
-                off.rasterize(&prims, Rect::from_min_size(Pos2::ZERO, size))?
+                screenshot::render_event_list_export(&mut self.route_list, &theme, &self.cfg, &mut self.ctrl, size, max_texture_side)?
             }
             ShotKind::BattleSummary | ShotKind::PlayerRanges | ShotKind::EnemyRanges | ShotKind::Matchup { .. } => {
-                // The matchup cards at the panel's on-screen width, on a canvas
-                // tall enough that nothing is cut off by the scroll viewport;
-                // `screenshot_mode` hides the controls bar, the per-matchup
-                // Export buttons, default dropdowns and unchecked toggles, and
-                // swaps the header icons.
-                let base = self.details.battle_ui.geometry.base_rect.ok_or("no battle summary on screen")?;
-                let mode = kind.battle_mode().unwrap_or(ScreenshotMode::Full);
-                let size = Vec2::new(base.width(), 16_000.0);
+                if self.details.battle_ui.geometry.base_rect.is_none() {
+                    return Err("no battle summary on screen".to_string());
+                }
                 let details = &mut self.details;
-                let (cfg, ctrl) = (&mut self.cfg, &mut self.ctrl);
-                details.battle_ui.screenshot_mode = Some(mode);
-                let mut assets = Assets::new();
-                let prims = off.render(size, 2, |root| {
-                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
-                        let mut actions = BattleUiActions::default();
-                        details.battle_ui.ui(ui, &theme, cfg, &mut details.bc, ctrl, &mut assets, &mut actions);
-                    });
-                });
-                details.battle_ui.screenshot_mode = None;
-                let geo = details.battle_ui.geometry.clone();
-                let (Some(base), false) = (geo.base_rect, geo.mon_pair_rects.is_empty()) else {
-                    return Err("no matchups to export".to_string());
-                };
-                // `_get_mon_pairs_rect` / `_get_divider_x_in_base_frame`: the
-                // crop is the cards' vertical extent, split at the divider for
-                // the player / enemy halves.
-                let top = geo.mon_pair_rects.iter().map(|r| r.min.y).fold(f32::MAX, f32::min);
-                let bottom = geo.mon_pair_rects.iter().map(|r| r.max.y).fold(f32::MIN, f32::max);
-                let (mut x0, mut x1) = (base.min.x, base.max.x);
-                let (mut y0, mut y1) = (top, bottom);
-                if let ShotKind::Matchup { idx, .. } = kind {
-                    // the visible matchups are in display order
-                    let visible: Vec<usize> = (0..6).filter(|i| details.bc.get_pkmn_info(*i, true).is_some() || details.bc.get_pkmn_info(*i, false).is_some()).collect();
-                    let r = visible.iter().position(|i| i == idx).and_then(|p| geo.mon_pair_rects.get(p).copied()).ok_or("matchup is not shown")?;
-                    (x0, x1, y0, y1) = (r.min.x, r.max.x, r.min.y, r.max.y);
-                }
-                match mode {
-                    ScreenshotMode::Full => {}
-                    ScreenshotMode::Player => x1 = geo.divider_x.map(|d| d.0).unwrap_or((x0 + x1) / 2.0),
-                    ScreenshotMode::Enemy => x0 = geo.divider_x.map(|d| d.1).unwrap_or((x0 + x1) / 2.0),
-                }
-                let crop = Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1));
-                let mut canvas = off.rasterize(&prims, crop)?;
-                // `_round_container_corners` on every card the crop cuts through
-                let containers: Vec<[i64; 4]> = geo.mon_pair_rects.iter().map(|m| m.intersect(crop)).filter(|m| m.is_positive()).map(|m| rect_to_pixels(m, ppp, crop)).collect();
-                canvas.round_corners(&containers, CARD_RADIUS * ppp);
-                canvas
+                screenshot::render_battle_export(&mut details.battle_ui, &mut details.bc, &theme, &mut self.cfg, &mut self.ctrl, kind, max_texture_side)?
             }
             ShotKind::RunSummary => {
-                // the gradient grid alone (no toolbar), whatever its size
                 let rs = self.run_summary.as_ref().ok_or("no run summary open")?;
-                let mut grid_rect = Rect::NOTHING;
-                let prims = off.render(Vec2::new(8_000.0, 8_000.0), 2, |root| {
-                    egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| {
-                        grid_rect = rs.grid(ui, &theme);
-                    });
-                });
-                off.rasterize(&prims, grid_rect)?
+                screenshot::render_run_summary_export(rs, &theme, max_texture_side)?
             }
-            ShotKind::SetupSummary => {
-                // the window's text at its on-screen size, on the window background
-                let size = self.setup_summary_rect.map(|r| r.size()).unwrap_or(Vec2::new(420.0, 300.0));
-                let text = setup_summary_text(&self.ctrl);
-                let prims = off.render(size, 2, |root| {
-                    egui::CentralPanel::default().frame(egui::Frame::new().fill(theme.bg).inner_margin(egui::Margin::same(15))).show(root, |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(&text).font(theme.body()).color(theme.text)).wrap());
-                    });
-                });
-                off.rasterize(&prims, Rect::from_min_size(Pos2::ZERO, size))?
-            }
-            ShotKind::Compare => {
-                // The active tab's content at the page's on-screen width, on a
-                // canvas tall enough that the scroll viewport cuts nothing off.
-                let width = self.compare_width.unwrap_or(1280.0);
-                let size = Vec2::new(width, 16_000.0);
-                let compare = &mut self.compare;
-                let cfg = &self.cfg;
-                let mut assets = Assets::new();
-                let mut content = Rect::NOTHING;
-                let prims = off.render(size, 2, |root| {
-                    egui::CentralPanel::default().frame(egui::Frame::new().fill(theme.bg)).show(root, |ui| {
-                        content = compare.export_ui(ui, &theme, cfg, &mut assets);
-                    });
-                });
-                off.rasterize(&prims, content)?
-            }
+            ShotKind::SetupSummary => screenshot::render_setup_summary_export(&setup_summary_text(&self.ctrl), &theme, max_texture_side)?,
+            ShotKind::Compare => screenshot::render_compare_export(&mut self.compare, &theme, &self.cfg, max_texture_side)?,
             ShotKind::Map => unreachable!("ShotKind::Map returns through map::export::run_export_blocking above"),
         };
         canvas.save(&out_path)?;

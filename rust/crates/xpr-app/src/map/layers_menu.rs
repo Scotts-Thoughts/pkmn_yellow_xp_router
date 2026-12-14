@@ -11,7 +11,7 @@
 //! same place a `CollapsingHeader` or `ComboBox` keeps that kind of bit.
 //! Everything else follows `map/list.rs::MapList::popup`: an `egui::Area`
 //! under the button, closed by a click outside / Escape, both guarded by
-//! `xpr_ui_kit::modal::behind_modal` (CLAUDE.md "raw input must respect
+//! `xpr_ui_kit::modal::behind_modal` (AGENTS.md "raw input must respect
 //! modal dialogs" — `ui.input(|i| i.pointer…)` / `key_pressed` are raw
 //! reads, not blocked by a modal on their own).
 

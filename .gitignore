@@ -141,3 +141,8 @@ tools/replay_to_route/out/
 tools/replay_to_route/pab-host/bin/
 tools/replay_to_route/pab-host/obj/
 rust/replay_tools/
+
+# Scratch graphics: sample renders, export previews, screenshots made while
+# checking a change. Never committed; see "Scratch graphics" in AGENTS.md.
+scratch/
+export_samples/
